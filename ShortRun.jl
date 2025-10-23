@@ -1,9 +1,7 @@
-[marieke@login-4.SAGA ~/julia-singularity]$ cat ShortRun.jl
 #!/usr/bin/env julia
-print("using ...")
+print("Short run using ...")
 
 #Import data and reshape
-#using Lux, DiffEqFlux, DifferentialEquations, Optimization, OptimizationOptimJL, Random, Plots,CSV, DataFrames, ComponentArrays #,ComponentArrays, OptimizationOptimisers
 using DifferentialEquations, RecursiveArrayTools, Plots, DiffEqParamEstim
 using Optimization, ForwardDiff, OptimizationOptimJL, OptimizationBBO
 using Plots, CSV, DataFrames  
@@ -16,16 +14,14 @@ print("... all imports done.\n")
 lake=ARGS[1]
 run=ARGS[2]
 
+
 # Read CSV file into a DataFrame
 print("Reading data\n")
-traits = CSV.read("Output/data/Traits.csv", DataFrame, header=[1,], drop=[1,] )
 dataset = CSV.read("Output/data/NewDataset.csv", DataFrame, header=[1,], drop=[1,], missingstring="NA")
 select!(dataset, Not(1))
 modeldata = CSV.read("Output/data/GAMDataset.csv", DataFrame, header=[1,], drop=[1,2,],missingstring="NA")
 dropmissing!(dataset, :Repeats_Prop_Weighted)
 filter(:Repeats_Prop_Weighted => ismissing, dataset)
-sort(dataset.Repeats_Prop_Weighted)
-
 
 #Select taxa
 
@@ -34,9 +30,8 @@ planttaxa=["Betula", "Pinus", "Saliceae", "Ribes.spicatum","Alnus.incana", "Prun
 trees=["Betula", "Pinus", "Saliceae", "Ribes.spicatum","Alnus.incana", "Prunus.padus","Populus.tremula"]
 mammaltaxa=["Rangifer.tarandus"]
 
-
-playset = dataset[∈(planttaxa).(dataset.Taxa_sedaDNA), :]
-playtraits =traits[∈(planttaxa).(traits.Taxa_sedaDNA), :]
+#All lakes data
+playset = dataset[∈(planttaxa).(dataset.Taxa_sedaDNA), :] ###select plant taxa to model from full dataset
 herbivory =dataset[∈(mammaltaxa).(dataset.Taxa_sedaDNA), :]
 herbivorymod =modeldata[∈(mammaltaxa).(modeldata.Taxa_sedaDNA), :]
 
@@ -47,397 +42,229 @@ JulyTemp = CSV.read("Output/data/July_temperature_CHELSA_for_Marieke.csv", DataF
 JulyTemp = dropmissing(unique(JulyTemp[:, [:Longitude, :Latitude, :jult, :bp]]))
 JulyTemp_id = dropmissing(leftjoin(LakeInfo, JulyTemp, on=[:Latitude, :Longitude]))
 JulyTemp_id.bp = JulyTemp_id.bp * 1000
-
-unique(dataset.Lake_name)
-
-names = Vector{String}()
-nn = Vector{Int}()
-
-for i in unique(playset.Lake_name)
-    lake=i
-    gdf_lake = unique!(sort!(playset[playset[:,"Lake_name"] .== lake, :], [order(:Taxa_sedaDNA), order(:MedCalAge, rev=true)]))
-    gdf = groupby(gdf_lake, :Taxa_sedaDNA)
-    gdf_wide_lake=unstack(gdf_lake, :MedCalAge, :Repeats_Prop_Weighted)
-    data_matrix=Matrix(select(gdf_wide_lake, Not(1:4)))
-    append!(names, unique(gdf_lake.Lake_name))
-    append!(nn, ncol(select(gdf_wide_lake, Not(1:4))))
-end
-
-df = DataFrame(lake=names, sample_n=nn)
-
-#CSV.write(string("Output/Tables/","nsamples.csv"), df)
-
-####Working lake by lake, 
-
+JulyTemp_id.NJULT = (JulyTemp_id.jult .- minimum(JulyTemp_id.jult))/(maximum(JulyTemp_id.jult)-minimum(JulyTemp_id.jult))
 
 ###Plants
 gdf_lake = unique!(sort!(playset[playset[:,"Lake_name"] .== lake, :], [order(:Taxa_sedaDNA), order(:MedCalAge, rev=true)]))
+
 gdf = groupby(gdf_lake, :Taxa_sedaDNA)
 gdf_wide_lake=unstack(gdf_lake, :MedCalAge, :Repeats_Prop_Weighted)
 gdf_wide_lake=dropmissing(gdf_wide_lake)
-gdf_wide_lake=dropmissing(gdf_wide_lake[sum(eachcol(gdf_wide_lake[!,4:end])).>0,:]) ####NEW
+gdf_wide_lake=dropmissing(gdf_wide_lake[sum(eachcol(gdf_wide_lake[!,4:end])).>0,:]) 
 gdf_wide_lake = @rorderby gdf_wide_lake findfirst(==(:Taxa_sedaDNA), planttaxa)
-data_matrix=Matrix(select(gdf_wide_lake, Not(1:3)))
+data_matrix=Matrix(select(gdf_wide_lake, Not(1:3)))[:, begin:end-5]
+test_matrix=Matrix(select(gdf_wide_lake, Not(1:3)))
 
 ###Herbivory
 gdf_herb = unique!(sort!(herbivorymod[herbivorymod[:,"Lake_name"] .== lake, :], [order(:Taxa_sedaDNA), order(:MedCalAge, rev=true)]))
 gdfh = groupby(gdf_herb, :Taxa_sedaDNA)
 gdf_wide_herb=unstack(gdf_herb, :MedCalAge, :Repeats_GAMmodelled)
-#gdf_wide_herb=dropmissing(gdf_wide_herb[sum(eachcol(gdf_wide_herb[!,4:end])).>0,:]) ####NEW
-#herb=Matrix(select(gdf_wide_herb, Not(1:4)))
-n= length(gdf_wide_lake.Taxa_sedaDNA)
-gdf_herb.bp = -gdf_herb.MedCalAge/1000 .+ first(sort(playset.MedCalAge, rev=true))/1000
+gdf_herb.bp = -gdf_herb.MedCalAge/500 .+ first(sort(playset.MedCalAge, rev=true))/500
+
+
 
 ###Sum of Trees
-gdf_tree = gdf_wide_lake[∈(trees).(gdf_wide_lake.Taxa_sedaDNA), :]
-tree_sum=sum(Matrix(select(gdf_tree, Not(1:3))), dims=1)
-tree= DataFrame(bp= .- sort(gdf[1].MedCalAge, rev=true)./1000 .+ first(sort(playset.MedCalAge, rev=true))/1000, tree_sum=vec(tree_sum))
-ntree = length(gdf_tree.Taxa_sedaDNA)
+ntree = length(gdf_wide_lake[∈(trees).(gdf_wide_lake.Taxa_sedaDNA), :].Taxa_sedaDNA)
 
-###Temperature forcing data
 CHELSA_T = sort!(JulyTemp_id[JulyTemp_id[:,"Lake_name"] .== lake, :], order(:bp))
 #normalize time for the CHELSA data
-CHELSA_T.bp = -CHELSA_T.bp/1000 .+ first(sort(playset.MedCalAge, rev=true))/1000
+CHELSA_T.bp = -CHELSA_T.bp/500 .+ first(sort(playset.MedCalAge, rev=true))/500
 TempForce = sort!(CHELSA_T, :bp)
 
-# Adapting time...using real timespan seems to cause problems, will aime to look at problem at reduced scale, /1000 seems a good startpoint
-#Using the oldest sample date as T0...
-
+n=length(gdf_wide_lake.Taxa_sedaDNA)
 @assert all(all(sort(gdf[1].MedCalAge) .== sort(df.MedCalAge)) for df in gdf[2:end]) #throws error if missing timestep for give species 
-tsteps = .- sort(gdf[1].MedCalAge, rev=true)./1000 .+ first(sort(playset.MedCalAge, rev=true))/1000
-
-
+tsteps = .- sort(gdf[1].MedCalAge, rev=true)[begin:end-5]./500 .+ first(sort(playset.MedCalAge, rev=true))/500
+teststeps = .- sort(gdf[1].MedCalAge, rev=true)./500 .+ first(sort(playset.MedCalAge, rev=true))/500
 taxa = Vector(gdf_wide_lake.Taxa_sedaDNA)
 
-# Random starting parameters and average (first 3 datapoints) start values ...
-ρ0= rand(Float64, n)*2.5
-i0 = rand(Float64, n)*2.5
-c0 = rand(Float64, n)*2.5
-a0 = rand(Float64, n)*2.5
 tspan = (Float64(first(tsteps)),Float64(last(tsteps)))
+testspan = (Float64(first(teststeps)),Float64(last(teststeps)))
 u0 = zeros(n)
 for i in 1:n
-    u0[i]= data_matrix[i,1] + data_matrix[i,2] + data_matrix[i,3] == 0.0 ? 0.001 : (data_matrix[i,1] + data_matrix[i,2] + data_matrix[i,3])/3
+    u0[i]= data_matrix[i,1] + data_matrix[i,2]+ data_matrix[i,3] == 0.0 ? 0.001 : (data_matrix[i,1] + data_matrix[i,2]+ data_matrix[i,3])/3
 end
-CSV.write(string("Output/shortruns/",lake, "_", run,"_initialvalues.csv"), DataFrame(taxa=taxa, ρ0=ρ0, i0=i0, c0=c0, a0=a0))
 
-###Logistic model
+Params = CSV.read(string("Output/data/",lake,"_CompTemp_Params.csv"), DataFrame)
+#intra
+ρintra =Params[!,6][1:n]
+cintra =Params[!,6][n+1:2n]
+#intra_temp
+ρintra_temp =Params[!,7][1:n]
+cintra_temp =Params[!,7][n+1:2n]
+Rintra_temp =Params[!,7][2n+1:3n] 
+#comp
+ρcomp =Params[!,8][1:n]
+ccomp =Params[!,8][n+1:2n]
+icomp =Params[!,8][3n+1:4n]
+#comp_temp
+ρcomp_temp =Params[!,9][1:n]
+ccomp_temp =Params[!,9][n+1:2n]
+Rcomp_temp =Params[!,9][2n+1:3n] 
+icomp_temp =Params[!,9][3n+1:4n]
+#shade
+ρshade =Params[!,10][1:n]
+cshade =Params[!,10][n+1:2n]
+ishade =Params[!,10][3n+1:4n]
+#shade_temp
+ρshade_temp =Params[!,11][1:n]
+cshade_temp =Params[!,11][n+1:2n]
+Rshade_temp =Params[!,11][2n+1:3n] 
+ishade_temp =Params[!,11][3n+1:4n]
+#herb
+if isempty(gdf_herb)
+    print("no h\n")
+else  
+ρherb =Params[!,12][1:n]
+cherb =Params[!,12][n+1:2n]
+aherb =Params[!,12][3n+1:4n]
+end 
+#herb_temp
+if isempty(gdf_herb)
+    print("no h\n")
+else  
+ρherb_temp =Params[!,13][1:n]
+cherb_temp =Params[!,13][n+1:2n]
+Rherb_temp =Params[!,13][2n+1:3n] 
+aherb_temp =Params[!,13][3n+1:4n]
+end 
+
+
+###Variables and forcings to use in models 
 @variables t, N(..)[1:n]
-@parameters begin
-    ρ[1:n], [bounds=(0, 20), tunable=true] #(..)
-end
 K=1
 D = Differential(t) 
-vec_eqs = D.(N(t)) .~ (1 .+ I*-N(t)./K) .* N(t) .* ρ
-@named Log_mod = ODESystem(vec_eqs)
-Log_prob = ODEProblem(structural_simplify(Log_mod), u0, tspan, ρ0)
-
-###Logistic model Temp dependant
-using StructuralIdentifiability, ModelingToolkit, Interpolations
 #Temperature forcing variable
-interp_linear = LinearInterpolation(TempForce.bp, TempForce.jult)
-@variables t, N(..)[1:n]
-@parameters begin
-    ρ[1:n], [bounds=(0, 5), tunable=true] #(..)
-end
+interp_linear = LinearInterpolation(TempForce.bp, TempForce.NJULT)
 T(t) = interp_linear(t)
 @register_symbolic T(t)
-K=1
-D = Differential(t)
-vec_eqs = D.(N(t)) .~ (1 .- I*N(t)./K) .* N(t) .* ρ .*T(t)
-@named LogT_mod = ODESystem(vec_eqs)
-LogT_prob = ODEProblem(structural_simplify(LogT_mod), u0, tspan, ρ0)
-
-
-####Competition model Pellisier et al. 2017 
+#Herbivory forcing
+interp_linear2 = LinearInterpolation(gdf_herb.bp, gdf_herb.Repeats_GAMmodelled)
+H(t) = interp_linear2(t)
+@register_symbolic H(t)
+#competition
 m=ones(n,n)
 m[diagind(m)] .= 0.0
-#Temperature forcing variable
-interp_linear = LinearInterpolation(TempForce.bp, TempForce.jult)
-@variables t, N(..)[1:n]
-@parameters begin
-    ρ[1:n], [bounds=(0, 20), tunable=true]
-    i[1:n], [bounds=(0, 20), tunable=true]
-end
-D = Differential(t)
-T(t) = interp_linear(t)
-@register_symbolic T(t)
-vec_eqs = D.(N(t)) .~ N(t) .* (ρ  .- 1 .*N(t)  .-  (i .* m *N(t)))
-@named C_mod = ODESystem(vec_eqs)
-C_prob = ODEProblem(structural_simplify(C_mod), u0, tspan, (ρ0, i0))
-
-
-####Competition model Pellisier et al. 2017 temp dependant 
-m=ones(n,n)
-m[diagind(m)] .= 0.0
-#Temperature forcing variable
-interp_linear = LinearInterpolation(TempForce.bp, TempForce.jult)
-@variables t, N(..)[1:n]
-@parameters begin
-    ρ[1:n], [bounds=(0, 5), tunable=true]
-    i[1:n], [bounds=(0, 20), tunable=true]
-end
-D = Differential(t)
-T(t) = interp_linear(t)
-@register_symbolic T(t)
-vec_eqs = D.(N(t)) .~ N(t) .* (ρ * T(t) .- 1 .*N(t)  .-  (i .* m *N(t)))
-@named CT_mod = ODESystem(vec_eqs)
-CT_prob = ODEProblem(structural_simplify(CT_mod), u0, tspan, (ρ0, i0))
+#shading
+l=ones(n,n)
+l[:, ntree+1:end] .= 0.0
+l[diagind(l)] .= 0.0
+ub=10
+lb=0
 
 ####Intra model Pellisier et al. 2017 
-m=ones(n,n)
-m[diagind(m)] .= 0.0
-#Temperature forcing variable
-interp_linear = LinearInterpolation(TempForce.bp, TempForce.jult)
-@variables t, N(..)[1:n]
 @parameters begin
-    ρ[1:n], [bounds=(0, 20), tunable=true]
-    c[1:n], [bounds=(0, 20), tunable=true]
+    ρ[1:n], [bounds=(lb, ub), tunable=true]
+    c[1:n], [bounds=(lb, ub), tunable=true]
 end
-D = Differential(t)
-T(t) = interp_linear(t)
-@register_symbolic T(t)
-vec_eqs = D.(N(t)) .~ N(t) .* (ρ .-  c .*N(t))
-@named I_mod = ODESystem(vec_eqs)
-I_prob = ODEProblem(structural_simplify(I_mod), u0, tspan, (ρ0, c0))
+@named I_mod = ODESystem(D.(N(t)) .~ N(t) .* (ρ .-  c .*N(t))) #old
+I_prob = ODEProblem(I_mod, u0, testspan, (ρintra, cintra))
+print("Specify i mod\n")
+
+####Intra model Pellisier et al. 2017 temp dependant 
+@parameters begin
+    ρ[1:n], [bounds=(lb, ub), tunable=true]
+    R[1:n], [bounds=(lb, ub), tunable=true]
+    c[1:n], [bounds=(lb, ub), tunable=true]
+    
+end
+@named IT_mod = ODESystem(D.(N(t)) .~ N(t) .* (ρ + R * T(t) .-  c .*N(t)))
+IT_prob = ODEProblem(IT_mod, u0, testspan, (ρintra_temp, cintra_temp, Rintra_temp))
+print("Specify iT mod\n")
+
+####Competition model Pellisier et al. 2017 
+@parameters begin
+    ρ[1:n], [bounds=(lb, ub), tunable=true]
+    c[1:n], [bounds=(lb, ub), tunable=true]
+    i[1:n], [bounds=(lb, ub), tunable=true]
+end
+@named C_mod = ODESystem(D.(N(t)) .~ N(t) .* (ρ  .-  c .*N(t)  .-  (i .* m *N(t))))
+C_prob = ODEProblem(C_mod, u0, testspan, (ρcomp, ccomp, icomp))
+print("Specify c mod\n")
 
 ####Competition model Pellisier et al. 2017 temp dependant 
-m=ones(n,n)
-m[diagind(m)] .= 0.0
-#Temperature forcing variable
-interp_linear = LinearInterpolation(TempForce.bp, TempForce.jult)
-@variables t, N(..)[1:n]
 @parameters begin
-    ρ[1:n], [bounds=(0, 5), tunable=true]
-    c[1:n], [bounds=(0, 20), tunable=true]
+    ρ[1:n], [bounds=(lb, ub), tunable=true]
+    R[1:n], [bounds=(lb, ub), tunable=true]
+    c[1:n], [bounds=(lb, ub), tunable=true]
+    i[1:n], [bounds=(lb, ub), tunable=true]
+    
 end
-D = Differential(t)
-T(t) = interp_linear(t)
-@register_symbolic T(t)
-vec_eqs = D.(N(t)) .~ N(t) .* (ρ.*T(t) .-  c .*N(t))
-@named IT_mod = ODESystem(vec_eqs)
-IT_prob = ODEProblem(structural_simplify(IT_mod), u0, tspan, (ρ0, c0))
+@named CT_mod = ODESystem(D.(N(t)) .~ N(t) .* (ρ + R * T(t) .-  c .*N(t)  .-  (i .* m *N(t))))
+CT_prob = ODEProblem(CT_mod, u0, testspan, (ρcomp_temp, ccomp_temp, icomp_temp, Rcomp_temp))
+print("Specify cT mod\n")
 
 ####Shading Competition (only trees) temp model Pellisier et al. 2018 (no herbivory)
-l=ones(n,n)
-l[:, ntree+1:end] .= 0.0
-l[diagind(l)] .= 0.0
-interp_linear = LinearInterpolation(TempForce.bp, TempForce.jult)
-@variables t, N(..)[1:n]
 @parameters begin
-    ρ[1:n], [bounds=(0, 20), tunable=true]
-    i[1:n], [bounds=(0, 20), tunable=true]
+    ρ[1:n], [bounds=(lb, ub), tunable=true]
+    c[1:n], [bounds=(lb, ub), tunable=true]
+    i[1:n], [bounds=(lb, ub), tunable=true]
 end
-D = Differential(t)
-T(t) = interp_linear(t)
-@register_symbolic T(t)
-vec_eqs = D.(N(t)) .~ N(t) .* (ρ  .- 1 .*N(t)  .-  (i .* l *N(t)))
-@named S_mod = ODESystem(vec_eqs)
-S_prob = ODEProblem(structural_simplify(S_mod), u0, tspan, (ρ0, i0))
+@named S_mod = ODESystem(D.(N(t)) .~ N(t) .* (ρ  .- c.*N(t)  .-  (i .* l *N(t))))
+S_prob = ODEProblem(S_mod, u0, testspan, (ρshade, cshade, ishade))
+print("Specify s mod\n")
 
 ####Shading Competition (only trees) temp model Pellisier et al. 2018 (no herbivory)
-l=ones(n,n)
-l[:, ntree+1:end] .= 0.0
-l[diagind(l)] .= 0.0
-#Temperature forcing variable
-interp_linear = LinearInterpolation(TempForce.bp, TempForce.jult)
-@variables t, N(..)[1:n]
 @parameters begin
-    ρ[1:n], [bounds=(0, 5), tunable=true]
-    i[1:n], [bounds=(0, 20), tunable=true]
+    ρ[1:n], [bounds=(lb, ub), tunable=true]
+    R[1:n], [bounds=(lb, ub), tunable=true]
+    c[1:n], [bounds=(lb, ub), tunable=true]
+    i[1:n], [bounds=(lb, ub), tunable=true]
+    
 end
-D = Differential(t)
-T(t) = interp_linear(t)
-@register_symbolic T(t)
-vec_eqs = D.(N(t)) .~ N(t) .* (ρ.*T(t)  .- 1 .*N(t)  .-  (i .* l *N(t)))
-@named ST_mod = ODESystem(vec_eqs)
-ST_prob = ODEProblem(structural_simplify(ST_mod), u0, tspan, (ρ0, i0))
+@named ST_mod = ODESystem(D.(N(t)) .~ N(t) .* (ρ + R*T(t) .- c.*N(t)  .-  (i .* l *N(t))))
+ST_prob = ODEProblem(ST_mod, u0, testspan, (ρshade_temp, cshade_temp, ishade_temp, Rshade_temp))
+print("Specify sT mod\n")
 
-####Competition model Pellisier et al. 2017 WITH HERBIVORY
-m=ones(n,n)
-m[diagind(m)] .= 0.0
-#Herbivoryvariable
-interp_linear2 = LinearInterpolation(gdf_herb.bp, gdf_herb.Repeats_GAMmodelled)
-@variables begin
-    t
-    N(..)[1:n]
-end
+if isempty(gdf_herb)
+    print("no h\n")
+else 
+####Herbivory model 
 @parameters begin
-    ρ[1:n], [bounds=(0, 20), tunable=true]
-    a[1:n], [bounds=(-10, 10), tunable=true]
+    ρ[1:n], [bounds=(lb, ub), tunable=true]
+    c[1:n], [bounds=(lb, ub), tunable=true]
+    a[1:n], [bounds=(-ub, ub), tunable=true]
 end
-D = Differential(t)
-H(t) = interp_linear2(t)
-@register_symbolic T(t)
-@register_symbolic H(t)
-vec_eqs = D.(N(t)) .~ N(t).*(ρ .- 1 .*N(t) -a *H(t)) #
-@named H_mod = ODESystem(vec_eqs)
-H_prob = ODEProblem(structural_simplify(H_mod), u0, tspan, (ρ0, a0))
+@named H_mod = ODESystem(D.(N(t)) .~ N(t).*(ρ .- c.*N(t) -a *H(t)))
+H_prob = ODEProblem(H_mod, u0, testspan, (ρherb, cherb, aherb))
+print("Specify h mod\n")
 
-####Competition model Pellisier et al. 2017 WITH HERBIVORY
-m=ones(n,n)
-m[diagind(m)] .= 0.0
-#Herbivoryvariable
-interp_linear2 = LinearInterpolation(gdf_herb.bp, gdf_herb.Repeats_GAMmodelled)
-@variables begin
-    t
-    N(..)[1:n]
-end
+########Herbivory model  with temp
 @parameters begin
-    ρ[1:n], [bounds=(0, 5), tunable=true]
-    a[1:n], [bounds=(-10, 10), tunable=true]
+    ρ[1:n], [bounds=(lb, ub), tunable=true]
+    R[1:n], [bounds=(lb, ub), tunable=true]
+    c[1:n], [bounds=(lb, ub), tunable=true]
+    a[1:n], [bounds=(-ub, ub), tunable=true]
 end
-D = Differential(t)
-H(t) = interp_linear2(t)
-@register_symbolic T(t)
-@register_symbolic H(t)
-vec_eqs = D.(N(t)) .~ N(t).*(ρ.*T(t) .- 1 .*N(t) -a *H(t)) 
-@named HT_mod = ODESystem(vec_eqs)
-HT_prob = ODEProblem(structural_simplify(HT_mod), u0, tspan, (ρ0, a0))
+@named HT_mod = ODESystem(D.(N(t)) .~ N(t).*(ρ + R*T(t) - c.*N(t) - a*H(t)) )
+HT_prob = ODEProblem(HT_mod, u0, testspan, (ρherb_temp, cherb_temp, aherb_temp, Rherb_temp))
+print("Specify hT mod\n")
+end
 
-####parameter boundaries
+##parameter boundaries
 Data = data_matrix
-LB =repeat([0.0001], n)
-UB = repeat([20.0], n)
-LBC =repeat([0.0001], n*2)
-UBC = repeat([20.0], n*2)
-LBH = [repeat([0.0001], n); repeat([-10.0], n)]
-UBH = [repeat([20.0], n); repeat([10.0], n)]
-LBT =repeat([0.0001], n)
-UBT = repeat([5.0], n)
-LBCT =repeat([0.0001], n*2)
-UBCT = [repeat([5.0], n); repeat([20.0], n)]
-LBHT = [repeat([0.0001], n); repeat([-10.0], n)]
-UBHT = [repeat([5.0], n); repeat([10.0], n)]
-
-###BBO Logistic
-cost_function = build_loss_objective(Log_prob, Tsit5(), L2Loss(tsteps, Data, differ_weight=0.5,data_weight=0.5),Optimization.AutoForwardDiff(),maxiters=10_000,verbose=true)
-optprob = Optimization.OptimizationProblem(cost_function, u0, lb=LB, ub=UB) 
-result_bbo_log = solve(optprob, BBO_adaptive_de_rand_1_bin_radiuslimited(), maxiters=10_000)
-pred_bbo_log = Array(solve(ODEProblem(structural_simplify(Log_mod), u0, tspan, result_bbo_log.u), Tsit5(),saveat = tsteps))
-###BBOBFGS Logistic
-function loss(p)
-    sol = solve(Log_prob, Tsit5(), p = p, saveat = tsteps)
-    if size(sol) == size(Data)
-        return sum(abs2, sol .- Data)
-    else
-        return Inf
-    end
-end
-adtype = Optimization.AutoZygote()
-optf = Optimization.OptimizationFunction((x, p) -> loss(x), adtype)
-optprob = Optimization.OptimizationProblem(optf, result_bbo_log.u , lb=LB, ub=UB)
-result_bbobfgs_log = Optimization.solve(optprob, BFGS())
-pred_bbobfgs_log = Array(solve(ODEProblem(structural_simplify(Log_mod), u0, tspan, result_bbobfgs_log.u), Tsit5(),saveat = tsteps))
-
-###BBO LogisticTemp
-cost_function = build_loss_objective(LogT_prob, Tsit5(), L2Loss(tsteps, Data, differ_weight=0.5,data_weight=0.5),Optimization.AutoForwardDiff(),maxiters=10_000,verbose=true)
-optprob = Optimization.OptimizationProblem(cost_function, u0, lb=LBT, ub=UBT) 
-result_bbo_logt = solve(optprob, BBO_adaptive_de_rand_1_bin_radiuslimited(), maxiters=10_000) # callback=callback,
-pred_bbo_logt = Array(solve(ODEProblem(structural_simplify(LogT_mod), u0, tspan, result_bbo_logt.u), Tsit5(),saveat = tsteps))
-###BBOBFGS LogisticTemp
-function loss(p)
-    sol = solve(LogT_prob, Tsit5(), p = p, saveat = tsteps)
-    if size(sol) == size(Data)
-        return sum(abs2, sol .- Data)
-    else
-        return Inf
-    end
-end
-adtype = Optimization.AutoZygote()
-optf = Optimization.OptimizationFunction((x, p) -> loss(x), adtype)
-optprob = Optimization.OptimizationProblem(optf, result_bbo_logt.u , lb=LBT, ub=UBT)
-result_bbobfgs_logt = Optimization.solve(optprob, BFGS())
-pred_bbobfgs_logt = Array(solve(ODEProblem(structural_simplify(LogT_mod), u0, tspan, result_bbobfgs_logt.u), Tsit5(),saveat = tsteps))
-
-###BBO C
-cost_function = build_loss_objective(C_prob, Tsit5(), L2Loss(tsteps, Data, differ_weight=0.5,data_weight=0.5),Optimization.AutoForwardDiff(),maxiters=10_000,verbose=true)
-optprob = Optimization.OptimizationProblem(cost_function, u0, lb=LBC, ub=UBC) 
-result_bbo_c = solve(optprob, BBO_adaptive_de_rand_1_bin_radiuslimited(), maxiters=10_000) # callback=callback,
-pred_bbo_c = Array(solve(ODEProblem(structural_simplify(C_mod), u0, tspan, result_bbo_c.u), Tsit5(),saveat = tsteps))
-###BBOBFGS C
-function loss(p)
-    sol = solve(C_prob, Tsit5(), p = p, saveat = tsteps)
-    if size(sol) == size(Data)
-        return sum(abs2, sol .- Data)
-    else
-        return Inf
-    end
-end
-adtype = Optimization.AutoZygote()
-optf = Optimization.OptimizationFunction((x, p) -> loss(x), adtype)
-optprob = Optimization.OptimizationProblem(optf, result_bbo_c.u , lb=vec(LBC), ub=vec(UBC))
-result_bbobfgs_c = Optimization.solve(optprob, BFGS()) 
-pred_bbobfgs_c = Array(solve(ODEProblem(structural_simplify(C_mod), u0, tspan, result_bbobfgs_c.u), Tsit5(),saveat = tsteps))
-
-###BBO CT
-cost_function = build_loss_objective(CT_prob, Tsit5(), L2Loss(tsteps, Data, differ_weight=0.5,data_weight=0.5),Optimization.AutoForwardDiff(),maxiters=10_000,verbose=true)
-optprob = Optimization.OptimizationProblem(cost_function, u0, lb=LBCT, ub=UBCT) 
-result_bbo_ct = solve(optprob, BBO_adaptive_de_rand_1_bin_radiuslimited(), maxiters=10_000) # callback=callback,
-pred_bbo_ct = Array(solve(ODEProblem(structural_simplify(CT_mod), u0, tspan, result_bbo_ct.u), Tsit5(),saveat = tsteps))
-###BBOBFGS CT
-function loss(p)
-    sol = solve(CT_prob, Tsit5(), p = p, saveat = tsteps)
-    if size(sol) == size(Data)
-        return sum(abs2, sol .- Data)
-    else
-        return Inf
-    end
-end
-adtype = Optimization.AutoZygote()
-optf = Optimization.OptimizationFunction((x, p) -> loss(x), adtype)
-optprob = Optimization.OptimizationProblem(optf, result_bbo_ct.u , lb=vec(LBCT), ub=vec(UBCT))
-result_bbobfgs_ct = Optimization.solve(optprob, BFGS())
-pred_bbobfgs_ct = Array(solve(ODEProblem(structural_simplify(CT_mod), u0, tspan, result_bbobfgs_ct.u), Tsit5(),saveat = tsteps))
-
-###BBO S
-cost_function = build_loss_objective(S_prob, Tsit5(), L2Loss(tsteps, Data, differ_weight=0.5,data_weight=0.5),Optimization.AutoForwardDiff(),maxiters=10_000,verbose=true)
-optprob = Optimization.OptimizationProblem(cost_function, u0, lb=LBC, ub=UBC) 
-result_bbo_s = solve(optprob, BBO_adaptive_de_rand_1_bin_radiuslimited(), maxiters=10_000) # callback=callback,
-pred_bbo_s = Array(solve(ODEProblem(structural_simplify(S_mod), u0, tspan, result_bbo_s.u), Tsit5(),saveat = tsteps))
-###BBOBFGS S
-function loss(p)
-    sol = solve(S_prob, Tsit5(), p = p, saveat = tsteps)
-    if size(sol) == size(Data)
-        return sum(abs2, sol .- Data)
-    else
-        return Inf
-    end
-end
-adtype = Optimization.AutoZygote()
-optf = Optimization.OptimizationFunction((x, p) -> loss(x), adtype)
-optprob = Optimization.OptimizationProblem(optf, result_bbo_s.u , lb=vec(LBC), ub=vec(UBC))
-result_bbobfgs_s = Optimization.solve(optprob, BFGS())
-pred_bbobfgs_s = Array(solve(ODEProblem(structural_simplify(S_mod), u0, tspan, result_bbobfgs_s.u), Tsit5(),saveat = tsteps))
-
-###BBO ST
-cost_function = build_loss_objective(ST_prob, Tsit5(), L2Loss(tsteps, Data, differ_weight=0.5,data_weight=0.5),Optimization.AutoForwardDiff(),maxiters=10_000,verbose=true)
-optprob = Optimization.OptimizationProblem(cost_function, u0, lb=LBCT, ub=UBCT) 
-result_bbo_st = solve(optprob, BBO_adaptive_de_rand_1_bin_radiuslimited(), maxiters=10_000) # callback=callback,
-pred_bbo_st = Array(solve(ODEProblem(structural_simplify(ST_mod), u0, tspan, result_bbo_st.u), Tsit5(),saveat = tsteps))
-###BBOBFGS ST
-function loss(p)
-    sol = solve(ST_prob, Tsit5(), p = p, saveat = tsteps)
-    if size(sol) == size(Data)
-        return sum(abs2, sol .- Data)
-    else
-        return Inf
-    end
-end
-adtype = Optimization.AutoZygote()
-optf = Optimization.OptimizationFunction((x, p) -> loss(x), adtype)
-optprob = Optimization.OptimizationProblem(optf, result_bbo_st.u , lb=vec(LBCT), ub=vec(UBCT))
-result_bbobfgs_st = Optimization.solve(optprob, BFGS()) #,reltol = 1e-8
-pred_bbobfgs_st = Array(solve(ODEProblem(structural_simplify(ST_mod), u0, tspan, result_bbobfgs_st.u), Tsit5(),saveat = tsteps))
+LB1 =repeat([0.0001], n)
+UB1 = repeat([ub], n)
+LB2 =repeat([0.0001], n*2)
+UB2 = repeat([ub], n*2)
+LB3 =repeat([0.0001], n*3)
+UB3 = repeat([ub], n*3)
+LB4 =repeat([0.0001], n*4)
+UB4 = repeat([ub], n*4)
+LBH3 = [repeat([0.0001], n*2); repeat([-ub], n)]
+LBH4 = [repeat([0.0001], n*2); repeat([-ub], n); repeat([0.0001], n)]
+maxiters=5_000
+print("Specify start params\n")
 
 ###BBO I
-cost_function = build_loss_objective(I_prob, Tsit5(), L2Loss(tsteps, Data, differ_weight=0.5,data_weight=0.5),Optimization.AutoForwardDiff(),maxiters=10_000,verbose=true)
-optprob = Optimization.OptimizationProblem(cost_function, u0, lb=LBC, ub=UBC) 
-result_bbo_i = solve(optprob, BBO_adaptive_de_rand_1_bin_radiuslimited(), maxiters=10_000) # callback=callback,
-pred_bbo_i = Array(solve(ODEProblem(structural_simplify(I_mod), u0, tspan, result_bbo_i.u), Tsit5(),saveat = tsteps))
+cost_function = build_loss_objective(I_prob, Tsit5(), L2Loss(tsteps, Data, differ_weight=0.5,data_weight=0.5),Optimization.AutoForwardDiff(),maxiters=maxiters,verbose=true)
+optprob = Optimization.OptimizationProblem(cost_function, u0, lb=LB2, ub=UB2) 
+result_bbo_i = solve(optprob, BBO_adaptive_de_rand_1_bin_radiuslimited(), maxiters=maxiters) # callback=callback,
+train_bbo_i = Array(solve(ODEProblem(I_mod, u0, testspan, result_bbo_i.u), Tsit5(),saveat = tsteps))
+test_bbo_i = Array(solve(ODEProblem(I_mod, u0, testspan, result_bbo_i.u), Tsit5(),saveat = teststeps))
+
 ###BBOBFGS I
 function loss(p)
-    sol = solve(I_prob, Tsit5(), p = p, saveat = tsteps)
+    sol = solve(I_prob, Tsit5(), p = p, saveat = tsteps, abstol=1e-6, reltol = 1e-6)
     if size(sol) == size(Data)
         return sum(abs2, sol .- Data)
     else
@@ -446,18 +273,21 @@ function loss(p)
 end
 adtype = Optimization.AutoZygote()
 optf = Optimization.OptimizationFunction((x, p) -> loss(x), adtype)
-optprob = Optimization.OptimizationProblem(optf, result_bbo_i.u , lb=vec(LBC), ub=vec(UBC))
-result_bbobfgs_i = Optimization.solve(optprob, BFGS()) #,reltol = 1e-8
-pred_bbobfgs_i = Array(solve(ODEProblem(structural_simplify(I_mod), u0, tspan, result_bbobfgs_i.u), Tsit5(),saveat = tsteps))
+optprob = Optimization.OptimizationProblem(optf, result_bbo_i.u , lb=vec(LB2), ub=vec(UB2))
+result_bbobfgs_i = Optimization.solve(optprob, BFGS(), maxiters=maxiters)
+train_bbobfgs_i = Array(solve(ODEProblem(I_mod, u0, testspan, result_bbobfgs_i.u), Tsit5(),saveat = tsteps))
+test_bbobfgs_i = Array(solve(ODEProblem(I_mod, u0, testspan, result_bbobfgs_i.u), Tsit5(),saveat = teststeps))
+print("optimize i mod\n")
 
 ###BBO IT
-cost_function = build_loss_objective(IT_prob, Tsit5(), L2Loss(tsteps, Data, differ_weight=0.5,data_weight=0.5),Optimization.AutoForwardDiff(),maxiters=10_000,verbose=true)
-optprob = Optimization.OptimizationProblem(cost_function, u0, lb=LBCT, ub=UBCT) 
-result_bbo_it = solve(optprob, BBO_adaptive_de_rand_1_bin_radiuslimited(), maxiters=10_000) # callback=callback,
-pred_bbo_it = Array(solve(ODEProblem(structural_simplify(IT_mod), u0, tspan, result_bbo_it.u), Tsit5(),saveat = tsteps))
-###BBOBFGS ST
+cost_function = build_loss_objective(IT_prob, Tsit5(), L2Loss(tsteps, Data, differ_weight=0.5,data_weight=0.5),Optimization.AutoForwardDiff(),maxiters=maxiters,verbose=true)
+optprob = Optimization.OptimizationProblem(cost_function, u0, lb=LB3, ub=UB3) 
+result_bbo_it = solve(optprob, BBO_adaptive_de_rand_1_bin_radiuslimited(), maxiters=maxiters) # callback=callback,
+train_bbo_it = Array(solve(ODEProblem(IT_mod, u0, testspan, result_bbo_it.u), Tsit5(),saveat = tsteps))
+test_bbo_it = Array(solve(ODEProblem(IT_mod, u0, testspan, result_bbo_it.u), Tsit5(),saveat = teststeps))
+###BBOBFGS IT
 function loss(p)
-    sol = solve(IT_prob, Tsit5(), p = p, saveat = tsteps)
+    sol = solve(IT_prob, Tsit5(), p = p, saveat = tsteps, abstol=1e-6, reltol = 1e-6)
     if size(sol) == size(Data)
         return sum(abs2, sol .- Data)
     else
@@ -466,18 +296,69 @@ function loss(p)
 end
 adtype = Optimization.AutoZygote()
 optf = Optimization.OptimizationFunction((x, p) -> loss(x), adtype)
-optprob = Optimization.OptimizationProblem(optf, result_bbo_it.u , lb=vec(LBCT), ub=vec(UBCT))
-result_bbobfgs_it = Optimization.solve(optprob, BFGS()) #,reltol = 1e-8
-pred_bbobfgs_it = Array(solve(ODEProblem(structural_simplify(IT_mod), u0, tspan, result_bbobfgs_it.u), Tsit5(),saveat = tsteps))
+optprob = Optimization.OptimizationProblem(optf, result_bbo_it.u , lb=vec(LB3), ub=vec(UB3))
+result_bbobfgs_it = Optimization.solve(optprob, BFGS(), maxiters=maxiters) #,reltol = 1e-8
+train_bbobfgs_it = Array(solve(ODEProblem(IT_mod, u0, testspan, result_bbobfgs_it.u), Tsit5(),saveat = tsteps))
+test_bbobfgs_it = Array(solve(ODEProblem(IT_mod, u0, testspan, result_bbobfgs_it.u), Tsit5(),saveat = teststeps))
+print("optimize iT mod\n")
 
-###BBO H
-cost_function = build_loss_objective(H_prob, Tsit5(), L2Loss(tsteps, Data, differ_weight=0.5,data_weight=0.5),Optimization.AutoForwardDiff(),maxiters=10_000,verbose=true)
-optprob = Optimization.OptimizationProblem(cost_function, u0, lb=LBH, ub=UBH) 
-result_bbo_h = solve(optprob, BBO_adaptive_de_rand_1_bin_radiuslimited(), maxiters=10_000) # callback=callback,
-pred_bbo_h = Array(solve(ODEProblem(structural_simplify(H_mod), u0, tspan, result_bbo_h.u), Tsit5(),saveat = tsteps))
+###BBO C
+cost_function = build_loss_objective(C_prob, Tsit5(), L2Loss(tsteps, Data, differ_weight=0.5,data_weight=0.5),Optimization.AutoForwardDiff(),maxiters=maxiters,verbose=true)
+optprob = Optimization.OptimizationProblem(cost_function, u0, lb=LB3, ub=UB3) 
+result_bbo_c = solve(optprob, BBO_adaptive_de_rand_1_bin_radiuslimited(), maxiters=maxiters) # callback=callback,
+train_bbo_c = Array(solve(ODEProblem(C_mod, u0, testspan, result_bbo_c.u), Tsit5(),saveat = tsteps))
+test_bbo_c = Array(solve(ODEProblem(C_mod, u0, testspan, result_bbo_c.u), Tsit5(),saveat = teststeps))
+###BBOBFGS C
+function loss(p)
+    sol = solve(C_prob, Tsit5(), p = p, saveat = tsteps, abstol=1e-6, reltol = 1e-6)
+    if size(sol) == size(Data)
+        return sum(abs2, sol .- Data)
+    else
+        return Inf
+    end
+end
+adtype = Optimization.AutoZygote()
+optf = Optimization.OptimizationFunction((x, p) -> loss(x), adtype)
+optprob = Optimization.OptimizationProblem(optf, result_bbo_c.u , lb=vec(LB3), ub=vec(UB3))
+result_bbobfgs_c = Optimization.solve(optprob, BFGS(), maxiters=maxiters)
+train_bbobfgs_c = Array(solve(ODEProblem(C_mod, u0, testspan, result_bbobfgs_c.u), Tsit5(),saveat = tsteps))
+test_bbobfgs_c = Array(solve(ODEProblem(C_mod, u0, testspan, result_bbobfgs_c.u), Tsit5(),saveat = teststeps))
+print("optimize c mod\n")
+
+###BBO CT
+cost_function = build_loss_objective(CT_prob, Tsit5(), L2Loss(tsteps, Data, differ_weight=0.5,data_weight=0.5),Optimization.AutoForwardDiff(),maxiters=maxiters,verbose=true)
+optprob = Optimization.OptimizationProblem(cost_function, u0, lb=LB4, ub=UB4) 
+result_bbo_ct = solve(optprob, BBO_adaptive_de_rand_1_bin_radiuslimited(), maxiters=maxiters) # callback=callback,
+train_bbo_ct = Array(solve(ODEProblem(CT_mod, u0, testspan, result_bbo_ct.u), Tsit5(),saveat = tsteps))
+test_bbo_ct = Array(solve(ODEProblem(CT_mod, u0, testspan, result_bbo_ct.u), Tsit5(),saveat = teststeps))
+
+###BBOBFGS CT
+function loss(p)
+    sol = solve(CT_prob, Tsit5(), p = p, saveat = tsteps, abstol=1e-6, reltol = 1e-6)
+    if size(sol) == size(Data)
+        return sum(abs2, sol .- Data)
+    else
+        return Inf
+    end
+end
+adtype = Optimization.AutoZygote()
+optf = Optimization.OptimizationFunction((x, p) -> loss(x), adtype)
+optprob = Optimization.OptimizationProblem(optf, result_bbo_ct.u , lb=vec(LB4), ub=vec(UB4))
+result_bbobfgs_ct = Optimization.solve(optprob, BFGS(), maxiters=maxiters) #,reltol = 1e-8
+train_bbobfgs_ct = Array(solve(ODEProblem(CT_mod, u0, testspan, result_bbobfgs_ct.u), Tsit5(),saveat = tsteps))
+test_bbobfgs_ct = Array(solve(ODEProblem(CT_mod, u0, testspan, result_bbobfgs_ct.u), Tsit5(),saveat = teststeps))
+print("optimize cT mod\n")
+
+###BBO S
+cost_function = build_loss_objective(S_prob, Tsit5(), L2Loss(tsteps, Data, differ_weight=0.5,data_weight=0.5),Optimization.AutoForwardDiff(),maxiters=maxiters,verbose=true)
+optprob = Optimization.OptimizationProblem(cost_function, u0, lb=LB3, ub=UB3) 
+result_bbo_s = solve(optprob, BBO_adaptive_de_rand_1_bin_radiuslimited(), maxiters=maxiters) # callback=callback,
+train_bbo_s = Array(solve(ODEProblem(S_mod, u0, testspan, result_bbo_s.u), Tsit5(),saveat = tsteps))
+test_bbo_s = Array(solve(ODEProblem(S_mod, u0, testspan, result_bbo_s.u), Tsit5(),saveat = teststeps))
+
 ###BBOBFGS S
 function loss(p)
-    sol = solve(H_prob, Tsit5(), p = p, saveat = tsteps)
+    sol = solve(S_prob, Tsit5(), p = p, saveat = tsteps, abstol=1e-6, reltol = 1e-6)
     if size(sol) == size(Data)
         return sum(abs2, sol .- Data)
     else
@@ -486,18 +367,76 @@ function loss(p)
 end
 adtype = Optimization.AutoZygote()
 optf = Optimization.OptimizationFunction((x, p) -> loss(x), adtype)
-optprob = Optimization.OptimizationProblem(optf, result_bbo_h.u , lb=vec(LBH), ub=vec(UBH))
-result_bbobfgs_h = Optimization.solve(optprob, BFGS())
-pred_bbobfgs_h = Array(solve(ODEProblem(structural_simplify(H_mod), u0, tspan, result_bbobfgs_h.u), Tsit5(),saveat = tsteps))
+optprob = Optimization.OptimizationProblem(optf, result_bbo_s.u , lb=vec(LB3), ub=vec(UB3))
+result_bbobfgs_s = Optimization.solve(optprob, BFGS(), maxiters=maxiters)
+train_bbobfgs_s = Array(solve(ODEProblem(S_mod, u0, testspan, result_bbobfgs_s.u), Tsit5(),saveat = tsteps))
+test_bbobfgs_s = Array(solve(ODEProblem(S_mod, u0, testspan, result_bbobfgs_s.u), Tsit5(),saveat = teststeps))
+print("optimize s mod\n")
 
-###BBO HT
-cost_function = build_loss_objective(HT_prob, Tsit5(), L2Loss(tsteps, Data, differ_weight=0.5,data_weight=0.5),Optimization.AutoForwardDiff(),maxiters=10_000,verbose=true)
-optprob = Optimization.OptimizationProblem(cost_function, u0, lb=LBHT, ub=UBHT) 
-result_bbo_ht = solve(optprob, BBO_adaptive_de_rand_1_bin_radiuslimited(), maxiters=10_000) # callback=callback,
-pred_bbo_ht = Array(solve(ODEProblem(structural_simplify(HT_mod), u0, tspan, result_bbo_ht.u), Tsit5(),saveat = tsteps))
+###BBO ST
+cost_function = build_loss_objective(ST_prob, Tsit5(), L2Loss(tsteps, Data, differ_weight=0.5,data_weight=0.5),Optimization.AutoForwardDiff(),maxiters=maxiters,verbose=true)
+optprob = Optimization.OptimizationProblem(cost_function, u0, lb=LB4, ub=UB4) 
+result_bbo_st = solve(optprob, BBO_adaptive_de_rand_1_bin_radiuslimited(), maxiters=maxiters) # callback=callback,
+train_bbo_st = Array(solve(ODEProblem(ST_mod, u0, testspan, result_bbo_st.u), Tsit5(),saveat = tsteps))
+test_bbo_st = Array(solve(ODEProblem(ST_mod, u0, testspan, result_bbo_st.u), Tsit5(),saveat = teststeps))
+###BBOBFGS ST
+function loss(p)
+    sol = solve(ST_prob, Tsit5(), p = p, saveat = tsteps, abstol=1e-6, reltol = 1e-6)
+    if size(sol) == size(Data)
+        return sum(abs2, sol .- Data)
+    else
+        return Inf
+    end
+end
+adtype = Optimization.AutoZygote()
+optf = Optimization.OptimizationFunction((x, p) -> loss(x), adtype)
+optprob = Optimization.OptimizationProblem(optf, result_bbo_st.u , lb=vec(LB4), ub=vec(UB4))
+result_bbobfgs_st = Optimization.solve(optprob, BFGS(), maxiters=maxiters)
+train_bbobfgs_st = Array(solve(ODEProblem(ST_mod, u0, testspan, result_bbobfgs_st.u), Tsit5(),saveat = tsteps))
+test_bbobfgs_st = Array(solve(ODEProblem(ST_mod, u0, testspan, result_bbobfgs_st.u), Tsit5(),saveat = teststeps))
+print("optimize sT mod\n")
+
+if isempty(gdf_herb)
+    print("no h\n")
+else   
+###BBO H
+cost_function = build_loss_objective(H_prob, Tsit5(), L2Loss(tsteps, Data, differ_weight=0.5,data_weight=0.5),Optimization.AutoForwardDiff(),maxiters=maxiters,verbose=true)
+optprob = Optimization.OptimizationProblem(cost_function, u0, lb=LBH3, ub=UB3) 
+result_bbo_h = solve(optprob, BBO_adaptive_de_rand_1_bin_radiuslimited(), maxiters=maxiters) 
+train_bbo_h = Array(solve(ODEProblem(H_mod, u0, testspan, result_bbo_h.u), Tsit5(),saveat = tsteps))
+test_bbo_h = Array(solve(ODEProblem(H_mod, u0, testspan, result_bbo_h.u), Tsit5(),saveat = teststeps))
+###BBOBFGS H
+function loss(p)
+    sol = solve(H_prob, Tsit5(), p = p, saveat = tsteps, abstol=1e-6, reltol = 1e-6)
+    if size(sol) == size(Data)
+        return sum(abs2, sol .- Data)
+    else
+        return Inf
+    end
+end
+adtype = Optimization.AutoZygote()
+optf = Optimization.OptimizationFunction((x, p) -> loss(x), adtype)
+optprob = Optimization.OptimizationProblem(optf, result_bbo_h.u , lb=vec(LBH3), ub=vec(UB3))
+result_bbobfgs_h = Optimization.solve(optprob, BFGS(initial_stepnorm=0.01), maxiters=maxiters, reltol=1e-6)
+train_bbobfgs_h = Array(solve(ODEProblem(H_mod, u0, testspan, result_bbobfgs_h.u), Tsit5(),saveat = tsteps))
+test_bbobfgs_h = Array(solve(ODEProblem(H_mod, u0, testspan, result_bbobfgs_h.u), Tsit5(),saveat = teststeps))
+  
+print("optimize h mod\n")
+end
+
+if isempty(gdf_herb)
+    print("no h\n")
+else ###BBO HT
+cost_function = build_loss_objective(HT_prob, Tsit5(), L2Loss(tsteps, Data, differ_weight=0.5,data_weight=0.5),Optimization.AutoForwardDiff(),maxiters=maxiters,verbose=true)
+optprob = Optimization.OptimizationProblem(cost_function, u0, lb=LBH4, ub=UB4) 
+result_bbo_ht = solve(optprob, BBO_adaptive_de_rand_1_bin_radiuslimited(), maxiters=maxiters) # callback=callback,
+train_bbo_ht = Array(solve(ODEProblem(HT_mod, u0, testspan, result_bbo_ht.u), Tsit5(),saveat = tsteps))
+test_bbo_ht = Array(solve(ODEProblem(HT_mod, u0, testspan, result_bbo_ht.u), Tsit5(),saveat = teststeps))
+
+
 ###BBOBFGS HT
 function loss(p)
-    sol = solve(HT_prob, Tsit5(), p = p, saveat = tsteps)
+    sol = solve(HT_prob, Tsit5(), p = p, saveat = tsteps, abstol=1e-6, reltol = 1e-6)
     if size(sol) == size(Data)
         return sum(abs2, sol .- Data)
     else
@@ -506,187 +445,235 @@ function loss(p)
 end
 adtype = Optimization.AutoZygote()
 optf = Optimization.OptimizationFunction((x, p) -> loss(x), adtype)
-optprob = Optimization.OptimizationProblem(optf, result_bbo_ht.u , lb=vec(LBHT), ub=vec(UBHT))
-result_bbobfgs_ht = Optimization.solve(optprob, BFGS())
-pred_bbobfgs_ht = Array(solve(ODEProblem(structural_simplify(HT_mod), u0, tspan, result_bbobfgs_ht.u), Tsit5(),saveat = tsteps))
+optprob = Optimization.OptimizationProblem(optf, result_bbo_ht.u , lb=vec(LBH4), ub=vec(UB4))
+result_bbobfgs_ht = Optimization.solve(optprob, BFGS(initial_stepnorm=0.01),maxiters=maxiters, reltol=1e-6)
+train_bbobfgs_ht = Array(solve(ODEProblem(HT_mod, u0, testspan, result_bbobfgs_ht.u), Tsit5(),saveat = tsteps))
+test_bbobfgs_ht = Array(solve(ODEProblem(HT_mod, u0, testspan, result_bbobfgs_ht.u), Tsit5(),saveat = teststeps))
+end
 
 ###Retain best optimisation method for each model based on SSError...likely very small difference
+###id of best model bbo vs bfgs
 if isempty(gdf_herb)
-pred_log_name = sum(vec(sum((Data-pred_bbo_log).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_log).^2, dims=2))) ? "pred_bbo_log" : "pred_bbobfgs_log"
-pred_logt_name = sum(vec(sum((Data-pred_bbo_logt).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_logt).^2, dims=2))) ? "pred_bbo_logt" : "pred_bbobfgs_logt"
-pred_c_name = sum(vec(sum((Data-pred_bbo_c).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_c).^2, dims=2))) ? "pred_bbo_c" : "pred_bbobfgs_c"
-pred_ct_name = sum(vec(sum((Data-pred_bbo_ct).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_ct).^2, dims=2))) ? "pred_bbo_ct" : "pred_bbobfgs_ct"
-pred_s_name = sum(vec(sum((Data-pred_bbo_s).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_s).^2, dims=2))) ? "pred_bbo_s" : "pred_bbobfgs_s"    
-pred_st_name = sum(vec(sum((Data-pred_bbo_st).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_st).^2, dims=2))) ? "pred_bbo_st" : "pred_bbobfgs_st"    
-pred_i_name = sum(vec(sum((Data-pred_bbo_i).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_i).^2, dims=2))) ? "pred_bbo_i" : "pred_bbobfgs_i"    
-pred_it_name = sum(vec(sum((Data-pred_bbo_it).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_it).^2, dims=2))) ? "pred_bbo_it" : "pred_bbobfgs_it"     
+train_i_name = sum(vec(sum((Data-train_bbo_i).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_i).^2, dims=2))) ? "train_bbo_i" : "train_bbobfgs_i"    
+train_it_name = sum(vec(sum((Data-train_bbo_it).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_it).^2, dims=2))) ? "train_bbo_it" : "train_bbobfgs_it"   
+train_c_name = sum(vec(sum((Data-train_bbo_c).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_c).^2, dims=2))) ? "train_bbo_c" : "train_bbobfgs_c"
+train_ct_name = sum(vec(sum((Data-train_bbo_ct).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_ct).^2, dims=2))) ? "train_bbo_ct" : "train_bbobfgs_ct"
+train_s_name = sum(vec(sum((Data-train_bbo_s).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_s).^2, dims=2))) ? "train_bbo_s" : "train_bbobfgs_s"    
+train_st_name = sum(vec(sum((Data-train_bbo_st).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_st).^2, dims=2))) ? "train_bbo_st" : "train_bbobfgs_st"    
+  
 else
-pred_log_name = sum(vec(sum((Data-pred_bbo_log).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_log).^2, dims=2))) ? "pred_bbo_log" : "pred_bbobfgs_log"
-pred_logt_name = sum(vec(sum((Data-pred_bbo_logt).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_logt).^2, dims=2))) ? "pred_bbo_logt" : "pred_bbobfgs_logt"
-pred_c_name = sum(vec(sum((Data-pred_bbo_c).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_c).^2, dims=2))) ? "pred_bbo_c" : "pred_bbobfgs_c"
-pred_ct_name = sum(vec(sum((Data-pred_bbo_ct).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_ct).^2, dims=2))) ? "pred_bbo_ct" : "pred_bbobfgs_ct"
-pred_s_name = sum(vec(sum((Data-pred_bbo_s).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_s).^2, dims=2))) ? "pred_bbo_s" : "pred_bbobfgs_s"    
-pred_st_name = sum(vec(sum((Data-pred_bbo_st).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_st).^2, dims=2))) ? "pred_bbo_st" : "pred_bbobfgs_st"    
-pred_i_name = sum(vec(sum((Data-pred_bbo_i).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_i).^2, dims=2))) ? "pred_bbo_i" : "pred_bbobfgs_i"    
-pred_it_name = sum(vec(sum((Data-pred_bbo_it).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_it).^2, dims=2))) ? "pred_bbo_it" : "pred_bbobfgs_it"   
-pred_h_name = sum(vec(sum((Data-pred_bbo_h).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_h).^2, dims=2))) ? "pred_bbo_h" : "pred_bbobfgs_h"    
-pred_ht_name = sum(vec(sum((Data-pred_bbo_ht).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_ht).^2, dims=2))) ? "pred_bbo_ht" : "pred_bbobfgs_ht"      
+train_i_name = sum(vec(sum((Data-train_bbo_i).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_i).^2, dims=2))) ? "train_bbo_i" : "train_bbobfgs_i"    
+train_it_name = sum(vec(sum((Data-train_bbo_it).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_it).^2, dims=2))) ? "train_bbo_it" : "train_bbobfgs_it"   
+train_c_name = sum(vec(sum((Data-train_bbo_c).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_c).^2, dims=2))) ? "train_bbo_c" : "train_bbobfgs_c"
+train_ct_name = sum(vec(sum((Data-train_bbo_ct).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_ct).^2, dims=2))) ? "train_bbo_ct" : "train_bbobfgs_ct"
+train_s_name = sum(vec(sum((Data-train_bbo_s).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_s).^2, dims=2))) ? "train_bbo_s" : "train_bbobfgs_s"    
+train_st_name = sum(vec(sum((Data-train_bbo_st).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_st).^2, dims=2))) ? "train_bbo_st" : "train_bbobfgs_st"    
+train_h_name = sum(vec(sum((Data-train_bbo_h).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_h).^2, dims=2))) ? "train_bbo_h" : "train_bbobfgs_h"    
+train_ht_name = sum(vec(sum((Data-train_bbo_ht).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_ht).^2, dims=2))) ? "train_bbo_ht" : "train_bbobfgs_ht"      
 end
 
-###Retain best optimisation method for each model based on SSError...likely very small difference
+
+####trained values of best model by taxa
 if isempty(gdf_herb)
-pred_log = sum(vec(sum((Data-pred_bbo_log).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_log).^2, dims=2))) ?  pred_bbo_log  :  pred_bbobfgs_log 
-pred_logt = sum(vec(sum((Data-pred_bbo_logt).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_logt).^2, dims=2))) ?  pred_bbo_logt  :  pred_bbobfgs_logt 
-pred_c = sum(vec(sum((Data-pred_bbo_c).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_c).^2, dims=2))) ?  pred_bbo_c  :  pred_bbobfgs_c 
-pred_ct = sum(vec(sum((Data-pred_bbo_ct).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_ct).^2, dims=2))) ?  pred_bbo_ct  :  pred_bbobfgs_ct 
-pred_s = sum(vec(sum((Data-pred_bbo_s).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_s).^2, dims=2))) ?  pred_bbo_s  :  pred_bbobfgs_s     
-pred_st = sum(vec(sum((Data-pred_bbo_st).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_st).^2, dims=2))) ?  pred_bbo_st  :  pred_bbobfgs_st     
-pred_i = sum(vec(sum((Data-pred_bbo_i).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_i).^2, dims=2))) ?  pred_bbo_i  :  pred_bbobfgs_i     
-pred_it = sum(vec(sum((Data-pred_bbo_it).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_it).^2, dims=2))) ?  pred_bbo_it  :  pred_bbobfgs_it         
+train_i = sum(vec(sum((Data-train_bbo_i).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_i).^2, dims=2))) ?  train_bbo_i  :  train_bbobfgs_i     
+train_it = sum(vec(sum((Data-train_bbo_it).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_it).^2, dims=2))) ?  train_bbo_it  :  train_bbobfgs_it         
+train_c = sum(vec(sum((Data-train_bbo_c).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_c).^2, dims=2))) ?  train_bbo_c  :  train_bbobfgs_c 
+train_ct = sum(vec(sum((Data-train_bbo_ct).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_ct).^2, dims=2))) ?  train_bbo_ct  :  train_bbobfgs_ct 
+train_s = sum(vec(sum((Data-train_bbo_s).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_s).^2, dims=2))) ?  train_bbo_s  :  train_bbobfgs_s     
+train_st = sum(vec(sum((Data-train_bbo_st).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_st).^2, dims=2))) ?  train_bbo_st  :  train_bbobfgs_st     
 else    
-pred_log = sum(vec(sum((Data-pred_bbo_log).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_log).^2, dims=2))) ?  pred_bbo_log  :  pred_bbobfgs_log 
-pred_logt = sum(vec(sum((Data-pred_bbo_logt).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_logt).^2, dims=2))) ?  pred_bbo_logt  :  pred_bbobfgs_logt 
-pred_c = sum(vec(sum((Data-pred_bbo_c).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_c).^2, dims=2))) ?  pred_bbo_c  :  pred_bbobfgs_c 
-pred_ct = sum(vec(sum((Data-pred_bbo_ct).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_ct).^2, dims=2))) ?  pred_bbo_ct  :  pred_bbobfgs_ct 
-pred_s = sum(vec(sum((Data-pred_bbo_s).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_s).^2, dims=2))) ?  pred_bbo_s  :  pred_bbobfgs_s     
-pred_st = sum(vec(sum((Data-pred_bbo_st).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_st).^2, dims=2))) ?  pred_bbo_st  :  pred_bbobfgs_st     
-pred_i = sum(vec(sum((Data-pred_bbo_i).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_i).^2, dims=2))) ?  pred_bbo_i  :  pred_bbobfgs_i     
-pred_it = sum(vec(sum((Data-pred_bbo_it).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_it).^2, dims=2))) ?  pred_bbo_it  :  pred_bbobfgs_it    
-pred_h = sum(vec(sum((Data-pred_bbo_h).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_h).^2, dims=2))) ?  pred_bbo_h  :  pred_bbobfgs_h     
-pred_ht = sum(vec(sum((Data-pred_bbo_ht).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_ht).^2, dims=2))) ?  pred_bbo_ht  :  pred_bbobfgs_ht       
+train_i = sum(vec(sum((Data-train_bbo_i).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_i).^2, dims=2))) ?  train_bbo_i  :  train_bbobfgs_i     
+train_it = sum(vec(sum((Data-train_bbo_it).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_it).^2, dims=2))) ?  train_bbo_it  :  train_bbobfgs_it    
+train_c = sum(vec(sum((Data-train_bbo_c).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_c).^2, dims=2))) ?  train_bbo_c  :  train_bbobfgs_c 
+train_ct = sum(vec(sum((Data-train_bbo_ct).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_ct).^2, dims=2))) ?  train_bbo_ct  :  train_bbobfgs_ct 
+train_s = sum(vec(sum((Data-train_bbo_s).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_s).^2, dims=2))) ?  train_bbo_s  :  train_bbobfgs_s     
+train_st = sum(vec(sum((Data-train_bbo_st).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_st).^2, dims=2))) ?  train_bbo_st  :  train_bbobfgs_st     
+train_h = sum(vec(sum((Data-train_bbo_h).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_h).^2, dims=2))) ?  train_bbo_h  :  train_bbobfgs_h     
+train_ht = sum(vec(sum((Data-train_bbo_ht).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_ht).^2, dims=2))) ?  train_bbo_ht  :  train_bbobfgs_ht       
 end
 
+####test taxa values of best model (all datapoints, not just the last 5...)
 if isempty(gdf_herb)
-result_log = sum(vec(sum((Data-pred_bbo_log).^2, dims=2))) < sum(vec(sum((Data- pred_bbobfgs_log).^2, dims=2))) ?   result_bbo_log  :   result_bbobfgs_log 
-result_logt = sum(vec(sum((Data-pred_bbo_logt).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_logt).^2, dims=2))) ?   result_bbo_logt  :   result_bbobfgs_logt 
-result_c = sum(vec(sum((Data-pred_bbo_c).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_c).^2, dims=2))) ?   result_bbo_c  :   result_bbobfgs_c 
-result_ct = sum(vec(sum((Data-pred_bbo_ct).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_ct).^2, dims=2))) ?   result_bbo_ct  :   result_bbobfgs_ct 
-result_s = sum(vec(sum((Data-pred_bbo_s).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_s).^2, dims=2))) ?   result_bbo_s  :   result_bbobfgs_s     
-result_st = sum(vec(sum((Data-pred_bbo_st).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_st).^2, dims=2))) ?   result_bbo_st  :   result_bbobfgs_st     
-result_i = sum(vec(sum((Data-pred_bbo_i).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_i).^2, dims=2))) ?   result_bbo_i  :   result_bbobfgs_i     
-result_it = sum(vec(sum((Data-pred_bbo_it).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_it).^2, dims=2))) ?   result_bbo_it  :   result_bbobfgs_it          
-else   
-result_log = sum(vec(sum((Data-pred_bbo_log).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_log).^2, dims=2))) ?   result_bbo_log  :   result_bbobfgs_log 
-result_logt = sum(vec(sum((Data-pred_bbo_logt).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_logt).^2, dims=2))) ?   result_bbo_logt  :   result_bbobfgs_logt 
-result_c = sum(vec(sum((Data-pred_bbo_c).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_c).^2, dims=2))) ?   result_bbo_c  :   result_bbobfgs_c 
-result_ct = sum(vec(sum((Data-pred_bbo_ct).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_ct).^2, dims=2))) ?   result_bbo_ct  :   result_bbobfgs_ct 
-result_s = sum(vec(sum((Data-pred_bbo_s).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_s).^2, dims=2))) ?   result_bbo_s  :  result_bbobfgs_s     
-result_st = sum(vec(sum((Data-pred_bbo_st).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_st).^2, dims=2))) ?  result_bbo_st  :  result_bbobfgs_st     
-result_i = sum(vec(sum((Data-pred_bbo_i).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_i).^2, dims=2))) ?  result_bbo_i  :  result_bbobfgs_i     
-result_it = sum(vec(sum((Data-pred_bbo_it).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_it).^2, dims=2))) ?  result_bbo_it  :  result_bbobfgs_it    
-result_h = sum(vec(sum((Data-pred_bbo_h).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_h).^2, dims=2))) ?  result_bbo_h  :  result_bbobfgs_h     
-result_ht = sum(vec(sum((Data-pred_bbo_ht).^2, dims=2))) < sum(vec(sum((Data-pred_bbobfgs_ht).^2, dims=2))) ?  result_bbo_ht  :  result_bbobfgs_ht       
+test_i = sum(vec(sum((Data-train_bbo_i).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_i).^2, dims=2))) ?  test_bbo_i  :  test_bbobfgs_i     
+test_it = sum(vec(sum((Data-train_bbo_it).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_it).^2, dims=2))) ?  test_bbo_it  :  test_bbobfgs_it         
+test_c = sum(vec(sum((Data-train_bbo_c).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_c).^2, dims=2))) ?  test_bbo_c  :  test_bbobfgs_c 
+test_ct = sum(vec(sum((Data-train_bbo_ct).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_ct).^2, dims=2))) ?  test_bbo_ct  :  test_bbobfgs_ct 
+test_s = sum(vec(sum((Data-train_bbo_s).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_s).^2, dims=2))) ?  test_bbo_s  :  test_bbobfgs_s     
+test_st = sum(vec(sum((Data-train_bbo_st).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_st).^2, dims=2))) ?  test_bbo_st  :  test_bbobfgs_st     
+else    
+test_i = sum(vec(sum((Data-train_bbo_i).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_i).^2, dims=2))) ?  test_bbo_i  :  test_bbobfgs_i     
+test_it = sum(vec(sum((Data-train_bbo_it).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_it).^2, dims=2))) ?  test_bbo_it  :  test_bbobfgs_it    
+test_c = sum(vec(sum((Data-train_bbo_c).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_c).^2, dims=2))) ?  test_bbo_c  :  test_bbobfgs_c 
+test_ct = sum(vec(sum((Data-train_bbo_ct).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_ct).^2, dims=2))) ?  test_bbo_ct  :  test_bbobfgs_ct 
+test_s = sum(vec(sum((Data-train_bbo_s).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_s).^2, dims=2))) ?  test_bbo_s  :  test_bbobfgs_s     
+test_st = sum(vec(sum((Data-train_bbo_st).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_st).^2, dims=2))) ?  test_bbo_st  :  test_bbobfgs_st     
+test_h = sum(vec(sum((Data-train_bbo_h).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_h).^2, dims=2))) ?  test_bbo_h  :  test_bbobfgs_h     
+test_ht = sum(vec(sum((Data-train_bbo_ht).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_ht).^2, dims=2))) ?  test_bbo_ht  :  test_bbobfgs_ht       
 end
 
-
-if isempty(gdf_herb)    
-modelname=[pred_log_name ,pred_logt_name, pred_c_name, pred_ct_name,  pred_s_name, pred_st_name, pred_i_name, pred_it_name]
-names=pushfirst!(modelname, "model")
-else        
-modelname=[pred_log_name ,pred_logt_name, pred_c_name, pred_ct_name,  pred_s_name, pred_st_name, pred_i_name, pred_it_name, pred_h_name, pred_ht_name]
-names=pushfirst!(modelname, "model")
+####Parameters of best model
+if isempty(gdf_herb)
+result_i = sum(vec(sum((Data-train_bbo_i).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_i).^2, dims=2))) ?   result_bbo_i  :   result_bbobfgs_i     
+result_it = sum(vec(sum((Data-train_bbo_it).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_it).^2, dims=2))) ?   result_bbo_it  :   result_bbobfgs_it          
+result_c = sum(vec(sum((Data-train_bbo_c).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_c).^2, dims=2))) ?   result_bbo_c  :   result_bbobfgs_c 
+result_ct = sum(vec(sum((Data-train_bbo_ct).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_ct).^2, dims=2))) ?   result_bbo_ct  :   result_bbobfgs_ct 
+result_s = sum(vec(sum((Data-train_bbo_s).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_s).^2, dims=2))) ?   result_bbo_s  :   result_bbobfgs_s     
+result_st = sum(vec(sum((Data-train_bbo_st).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_st).^2, dims=2))) ?   result_bbo_st  :   result_bbobfgs_st     
+else   
+result_i = sum(vec(sum((Data-train_bbo_i).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_i).^2, dims=2))) ?  result_bbo_i  :  result_bbobfgs_i     
+result_it = sum(vec(sum((Data-train_bbo_it).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_it).^2, dims=2))) ?  result_bbo_it  :  result_bbobfgs_it    
+result_c = sum(vec(sum((Data-train_bbo_c).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_c).^2, dims=2))) ?   result_bbo_c  :   result_bbobfgs_c 
+result_ct = sum(vec(sum((Data-train_bbo_ct).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_ct).^2, dims=2))) ?   result_bbo_ct  :   result_bbobfgs_ct 
+result_s = sum(vec(sum((Data-train_bbo_s).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_s).^2, dims=2))) ?   result_bbo_s  :  result_bbobfgs_s     
+result_st = sum(vec(sum((Data-train_bbo_st).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_st).^2, dims=2))) ?  result_bbo_st  :  result_bbobfgs_st     
+result_h = sum(vec(sum((Data-train_bbo_h).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_h).^2, dims=2))) ?  result_bbo_h  :  result_bbobfgs_h     
+result_ht = sum(vec(sum((Data-train_bbo_ht).^2, dims=2))) < sum(vec(sum((Data-train_bbobfgs_ht).^2, dims=2))) ?  result_bbo_ht  :  result_bbobfgs_ht       
 end
 
 ###Retain best optim method for each model , compare SSERROR
+
+if isempty(gdf_herb)    
+modelname=[train_i_name, train_it_name, train_c_name, train_ct_name,  train_s_name, train_st_name]
+names=pushfirst!(modelname, "model")
+else        
+modelname=[train_i_name, train_it_name, train_c_name, train_ct_name,  train_s_name, train_st_name,  train_h_name, train_ht_name]
+names=pushfirst!(modelname, "model")
+end
+    
 if isempty(gdf_herb)    
 df=DataFrame(
     a=taxa, 
-    b=vec(sum((Data-pred_log).^2, dims=2)), 
-    c=vec(sum((Data-pred_logt).^2, dims=2)), 
-    d=vec(sum((Data-pred_c).^2, dims=2)),
-    e=vec(sum((Data-pred_ct).^2, dims=2)),    
-    f=vec(sum((Data-pred_s).^2, dims=2)),    
-    g=vec(sum((Data-pred_st).^2, dims=2)),
-    h=vec(sum((Data-pred_i).^2, dims=2)),
-    i=vec(sum((Data-pred_it).^2, dims=2)))
+    d=vec(sum((Data-train_c).^2, dims=2)),
+    e=vec(sum((Data-train_ct).^2, dims=2)),    
+    f=vec(sum((Data-train_s).^2, dims=2)),    
+    g=vec(sum((Data-train_st).^2, dims=2)),
+    h=vec(sum((Data-train_i).^2, dims=2)),
+    i=vec(sum((Data-train_it).^2, dims=2)))
 df=permutedims(rename!(df, names),1)
 df.mean = sum(eachcol(df[!,2:(n+1)]))./size(df[!,2:(n+1)])[2] #./size(tsteps)[1] #divide by tsteps to correct for sites with more or less samples 
 df.lake.=lake
 df=sort(df, :mean)
-CSV.write(string("Output/shortruns/",lake, "_", run, "_modelerror.csv"), df)
+CSV.write(string("Output/shortruns/new6/",lake, "_", run, "_modelerror.csv"), df)
 else
 df=DataFrame(
     a=taxa, 
-    b=vec(sum((Data-pred_log).^2, dims=2)), 
-    c=vec(sum((Data-pred_logt).^2, dims=2)), 
-    d=vec(sum((Data-pred_c).^2, dims=2)),
-    e=vec(sum((Data-pred_ct).^2, dims=2)),    
-    f=vec(sum((Data-pred_s).^2, dims=2)),    
-    g=vec(sum((Data-pred_st).^2, dims=2)),
-    h=vec(sum((Data-pred_i).^2, dims=2)),
-    i=vec(sum((Data-pred_it).^2, dims=2)),
-    j=vec(sum((Data-pred_h).^2, dims=2)),
-    k=vec(sum((Data-pred_ht).^2, dims=2)))
+    d=vec(sum((Data-train_c).^2, dims=2)),
+    e=vec(sum((Data-train_ct).^2, dims=2)),    
+    f=vec(sum((Data-train_s).^2, dims=2)),    
+    g=vec(sum((Data-train_st).^2, dims=2)),
+    h=vec(sum((Data-train_i).^2, dims=2)),
+    i=vec(sum((Data-train_it).^2, dims=2)),
+    j=vec(sum((Data-train_h).^2, dims=2)),
+    k=vec(sum((Data-train_ht).^2, dims=2)))
 df=permutedims(rename!(df, names),1)
 df.mean = sum(eachcol(df[!,2:(n+1)]))./size(df[!,2:(n+1)])[2] #./size(tsteps)[1] #divide by tsteps to correct for sites with more or less samples 
 df.lake.=lake
 df=sort(df, :mean)
-CSV.write(string("Output/shortruns/",lake,"_", run, "_modelerror.csv"), df)
+CSV.write(string("Output/shortruns/new6/",lake,"_", run, "_modelerror.csv"), df)
 end
 
-###Predictions
+
+###Predictions (including testing values [i.e. predictions of 5 last timepoints]
 if isempty(gdf_herb) 
-CSV.write(string("Output/shortruns/",lake,"_", run,"_pred.csv"),
-        outerjoin(stack(DataFrame(hcat(taxa[1:n], pred_log), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(data_matrix)[2]+1, variable_name=:MedCalAge, value_name=:log),
-            stack(DataFrame(hcat(taxa[1:n], pred_logt), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(data_matrix)[2]+1, variable_name=:MedCalAge, value_name=:logt),    
-            stack(DataFrame(hcat(taxa[1:n], pred_c), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(data_matrix)[2]+1, variable_name=:MedCalAge, value_name=:c), 
-            stack(DataFrame(hcat(taxa[1:n], pred_ct), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(data_matrix)[2]+1, variable_name=:MedCalAge, value_name=:ct), 
-            stack(DataFrame(hcat(taxa[1:n], pred_s), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(data_matrix)[2]+1, variable_name=:MedCalAge, value_name=:s),
-            stack(DataFrame(hcat(taxa[1:n], pred_st), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(data_matrix)[2]+1, variable_name=:MedCalAge, value_name=:st), 
-            stack(DataFrame(hcat(taxa[1:n], pred_i), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(data_matrix)[2]+1, variable_name=:MedCalAge, value_name=:i), 
-            stack(DataFrame(hcat(taxa[1:n], pred_it), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(data_matrix)[2]+1, variable_name=:MedCalAge, value_name=:it), 
+CSV.write(string("Output/shortruns/new6/",lake,"_", run,"_pred.csv"),
+        outerjoin(  
+            stack(DataFrame(hcat(taxa[1:n], test_c), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(test_matrix)[2]+1, variable_name=:MedCalAge, value_name=:c), 
+            stack(DataFrame(hcat(taxa[1:n], test_ct), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(test_matrix)[2]+1, variable_name=:MedCalAge, value_name=:ct), 
+            stack(DataFrame(hcat(taxa[1:n], test_s), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(test_matrix)[2]+1, variable_name=:MedCalAge, value_name=:s),
+            stack(DataFrame(hcat(taxa[1:n], test_st), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(test_matrix)[2]+1, variable_name=:MedCalAge, value_name=:st), 
+            stack(DataFrame(hcat(taxa[1:n], test_i), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(test_matrix)[2]+1, variable_name=:MedCalAge, value_name=:i), 
+            stack(DataFrame(hcat(taxa[1:n], test_it), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(test_matrix)[2]+1, variable_name=:MedCalAge, value_name=:it), 
             on=[:taxa; :MedCalAge]))
 else
-CSV.write(string("Output/shortruns/",lake,"_", run,"_pred.csv"),
-        outerjoin(stack(DataFrame(hcat(taxa[1:n], pred_log), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(data_matrix)[2]+1, variable_name=:MedCalAge, value_name=:log), 
-            stack(DataFrame(hcat(taxa[1:n], pred_logt), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(data_matrix)[2]+1, variable_name=:MedCalAge, value_name=:logt),    
-            stack(DataFrame(hcat(taxa[1:n], pred_c), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(data_matrix)[2]+1, variable_name=:MedCalAge, value_name=:c), 
-            stack(DataFrame(hcat(taxa[1:n], pred_ct), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(data_matrix)[2]+1, variable_name=:MedCalAge, value_name=:ct), 
-            stack(DataFrame(hcat(taxa[1:n], pred_s), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(data_matrix)[2]+1, variable_name=:MedCalAge, value_name=:s),
-            stack(DataFrame(hcat(taxa[1:n], pred_st), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(data_matrix)[2]+1, variable_name=:MedCalAge, value_name=:st), 
-            stack(DataFrame(hcat(taxa[1:n], pred_i), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(data_matrix)[2]+1, variable_name=:MedCalAge, value_name=:i), 
-            stack(DataFrame(hcat(taxa[1:n], pred_it), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(data_matrix)[2]+1, variable_name=:MedCalAge, value_name=:it), 
-            stack(DataFrame(hcat(taxa[1:n], pred_h), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(data_matrix)[2]+1, variable_name=:MedCalAge, value_name=:h), 
-            stack(DataFrame(hcat(taxa[1:n], pred_ht), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(data_matrix)[2]+1, variable_name=:MedCalAge, value_name=:ht), 
+CSV.write(string("Output/shortruns/new6/",lake,"_", run,"_pred.csv"),
+        outerjoin(
+            stack(DataFrame(hcat(taxa[1:n], test_c), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(test_matrix)[2]+1, variable_name=:MedCalAge, value_name=:c), 
+            stack(DataFrame(hcat(taxa[1:n], test_ct), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(test_matrix)[2]+1, variable_name=:MedCalAge, value_name=:ct), 
+            stack(DataFrame(hcat(taxa[1:n], test_s), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(test_matrix)[2]+1, variable_name=:MedCalAge, value_name=:s),
+            stack(DataFrame(hcat(taxa[1:n], test_st), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(test_matrix)[2]+1, variable_name=:MedCalAge, value_name=:st), 
+            stack(DataFrame(hcat(taxa[1:n], test_i), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(test_matrix)[2]+1, variable_name=:MedCalAge, value_name=:i), 
+            stack(DataFrame(hcat(taxa[1:n], test_it), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(test_matrix)[2]+1, variable_name=:MedCalAge, value_name=:it), 
+            stack(DataFrame(hcat(taxa[1:n], test_h), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(test_matrix)[2]+1, variable_name=:MedCalAge, value_name=:h), 
+            stack(DataFrame(hcat(taxa[1:n], test_ht), ["taxa"; string.(gdf[1].MedCalAge)]), 2:size(test_matrix)[2]+1, variable_name=:MedCalAge, value_name=:ht), 
             on=[:taxa; :MedCalAge]))   
 end
 
 ###Parameters - Growth
 if isempty(gdf_herb)    
-series = [result_log.u, result_logt.u, result_c.u[1:n], result_ct.u[1:n], result_s.u[1:n], result_st.u[1:n], result_i.u[1:n], result_it.u[1:n]]
+series = [result_i.u[1:n], result_it.u[1:n], result_c.u[1:n], result_ct.u[1:n], result_s.u[1:n], result_st.u[1:n]]
 rows = [[1:length(s);] for s in series]
-df = DataFrames.flatten(DataFrame(g=[pred_log_name, pred_logt_name, pred_c_name, pred_ct_name, pred_s_name, pred_st_name, pred_i_name, pred_it_name], s=series, r=rows), [:s, :r])
+df = DataFrames.flatten(DataFrame(g=[ train_i_name, train_it_name, train_c_name, train_ct_name, train_s_name, train_st_name], s=series, r=rows), [:s, :r])
 df=unstack(df, :g, :s)
 df.lake.=lake
 df[!, "taxa"] .=  taxa[1:n]
-CSV.write(string("Output/shortruns/",lake,"_", run,"_g.csv"), df)
+CSV.write(string("Output/shortruns/new6/",lake,"_", run,"_g.csv"), df)
 else
-series = [result_log.u, result_logt.u, result_c.u[1:n], result_ct.u[1:n], result_s.u[1:n], result_st.u[1:n], result_i.u[1:n], result_it.u[1:n], result_h.u[1:n], result_ht.u[1:n]]
+series = [result_i.u[1:n], result_it.u[1:n], result_c.u[1:n], result_ct.u[1:n], result_s.u[1:n], result_st.u[1:n], result_h.u[1:n], result_ht.u[1:n]]
 rows = [[1:length(s);] for s in series]
-df = DataFrames.flatten(DataFrame(g=[pred_log_name, pred_logt_name, pred_c_name, pred_ct_name, pred_s_name, pred_st_name, pred_i_name, pred_it_name, pred_h_name, pred_ht_name], 
+df = DataFrames.flatten(DataFrame(g=[train_i_name, train_it_name, train_c_name, train_ct_name, train_s_name, train_st_name, train_h_name, train_ht_name], 
             s=series, r=rows), [:s, :r])
 df=unstack(df, :g, :s)
 df.lake.=lake
 df[!, "taxa"] .=  taxa[1:n]
-CSV.write(string("Output/shortruns/",lake,"_", run, "_g.csv"), df)
+CSV.write(string("Output/shortruns/new6/",lake,"_", run, "_g.csv"), df)
 end
 
-###Parameters - Comp +herb
-if isempty(gdf_herb)   
-series = [result_c.u[n+1:2n], result_ct.u[n+1:2n], result_s.u[n+1:2n], result_st.u[n+1:2n], result_i.u[n+1:2n], result_it.u[n+1:2n]]
+###Parameters - c
+if isempty(gdf_herb)    
+series = [result_i.u[n+1:2n], result_it.u[n+1:2n], result_c.u[n+1:2n], result_ct.u[n+1:2n], result_s.u[n+1:2n], result_st.u[n+1:2n]]
 rows = [[1:length(s);] for s in series]
-df = DataFrames.flatten(DataFrame(c=[pred_c_name, pred_ct_name, pred_s_name, pred_st_name, pred_i_name, pred_it_name], s=series, r=rows), [:s, :r])
+df = DataFrames.flatten(DataFrame(g=[ train_i_name, train_it_name, train_c_name, train_ct_name, train_s_name, train_st_name], s=series, r=rows), [:s, :r])
 df=unstack(df, :g, :s)
 df.lake.=lake
 df[!, "taxa"] .=  taxa[1:n]
-CSV.write(string("Output/shortruns/",lake,"_", run, "_cih.csv"), df)
+CSV.write(string("Output/shortruns/new6/",lake,"_", run,"_c.csv"), df)
 else
-series = [result_c.u[n+1:2n], result_ct.u[n+1:2n], result_s.u[n+1:2n], result_st.u[n+1:2n], result_i.u[n+1:2n], result_it.u[n+1:2n], result_h.u[n+1:2n], result_ht.u[n+1:2n]]
+series = [result_i.u[n+1:2n], result_it.u[n+1:2n], result_c.u[n+1:2n], result_ct.u[n+1:2n], result_s.u[n+1:2n], result_st.u[n+1:2n], result_h.u[n+1:2n], result_ht.u[n+1:2n]]
 rows = [[1:length(s);] for s in series]
-df = DataFrames.flatten(DataFrame(g=[pred_c_name, pred_ct_name, pred_s_name, pred_st_name, pred_i_name, pred_it_name, pred_h_name, pred_ht_name], 
+df = DataFrames.flatten(DataFrame(g=[train_i_name, train_it_name, train_c_name, train_ct_name, train_s_name, train_st_name, train_h_name, train_ht_name], 
             s=series, r=rows), [:s, :r])
 df=unstack(df, :g, :s)
 df.lake.=lake
 df[!, "taxa"] .=  taxa[1:n]
-CSV.write(string("Output/shortruns/",lake, run, "_cih.csv"), df)
+CSV.write(string("Output/shortruns/new6/",lake,"_", run, "_c.csv"), df)
+end
+
+###Parameters - i og a
+if isempty(gdf_herb)   
+series = [result_c.u[2n+1:3n], result_ct.u[2n+1:3n], result_s.u[2n+1:3n], result_st.u[2n+1:3n]]
+rows = [[1:length(s);] for s in series]
+df = DataFrames.flatten(DataFrame(c=[train_c_name, train_ct_name, train_s_name, train_st_name], s=series, r=rows), [:s, :r])
+df=unstack(df, :c, :s)
+df.lake.=lake
+df[!, "taxa"] .=  taxa[1:n]
+CSV.write(string("Output/shortruns/new6/",lake,"_", run, "_ia.csv"), df)
+else
+series = [result_c.u[2n+1:3n], result_ct.u[2n+1:3n], result_s.u[2n+1:3n], result_st.u[2n+1:3n], result_h.u[2n+1:3n], result_ht.u[2n+1:3n]]
+rows = [[1:length(s);] for s in series]
+df = DataFrames.flatten(DataFrame(c=[train_c_name, train_ct_name, train_s_name, train_st_name, train_h_name, train_ht_name], 
+            s=series, r=rows), [:s, :r])
+df=unstack(df, :c, :s)
+df.lake.=lake
+df[!, "taxa"] .=  taxa[1:n]
+CSV.write(string("Output/shortruns/new6/",lake,"_", run, "_ia.csv"), df)
+end
+
+###Parameters - R
+if isempty(gdf_herb)    
+series = [result_it.u[2n+1:3n], result_ct.u[3n+1:4n], result_st.u[3n+1:4n]]
+rows = [[1:length(s);] for s in series]
+df = DataFrames.flatten(DataFrame(g=[train_it_name, train_ct_name, train_st_name], s=series, r=rows), [:s, :r])
+df=unstack(df, :g, :s)
+df.lake.=lake
+df[!, "taxa"] .=  taxa[1:n]
+CSV.write(string("Output/shortruns/new6/",lake,"_", run,"_R.csv"), df)
+else
+series = [result_it.u[2n+1:3n], result_ct.u[3n+1:4n], result_st.u[3n+1:4n],  result_ht.u[3n+1:4n]]
+rows = [[1:length(s);] for s in series]
+df = DataFrames.flatten(DataFrame(g=[train_it_name, train_ct_name, train_st_name, train_ht_name], 
+            s=series, r=rows), [:s, :r])
+df=unstack(df, :g, :s)
+df.lake.=lake
+df[!, "taxa"] .=  taxa[1:n]
+CSV.write(string("Output/shortruns/new6/",lake,"_", run, "_R.csv"), df)
 end
